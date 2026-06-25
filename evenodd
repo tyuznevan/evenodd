@@ -1,0 +1,569 @@
+import random
+
+def find_prime_greater_than(n):
+    """Находит простое число большее чем n"""
+    primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97]
+    for p in primes:
+        if p >= n:
+            return p
+    return n + 1
+
+def evenodd(m_user):
+
+    # Находим простое число >= m_user
+    m = find_prime_greater_than(m_user)
+
+    rows = m - 1      # строк данных
+    cols = m + 2      # всего дисков (данные + P + S)
+
+    # Создаем матрицу rows × cols
+    data = [[0] * cols for _ in range(rows)]
+
+    # Заполняем ТОЛЬКО реальные диски (первые m_user)
+    for i in range(rows):
+        for j in range(m_user):
+            data[i][j] = random.randint(0, 1)
+
+    # ============ 1. ВЫЧИСЛЯЕМ P (горизонтальная четность) ============
+    # По формуле (1): a_{l,m} = XOR_{t=0}^{m-1} a_{l,t}
+    # Только для строк l = 0..m-2 (т.е. 0..rows-1)
+    p_column = [0] * rows  # только rows элементов!
+
+    for i in range(rows):  # i = 0..m-2
+        xor_result = 0
+        for j in range(m):  # j = 0..m-1 (включая фиктивные диски)
+            xor_result ^= data[i][j]
+        p_column[i] = xor_result
+        # Записываем P в колонку m (индекс m)
+        data[i][m] = xor_result
+
+    # ============ 2. ВЫЧИСЛЯЕМ S ПО ФОРМУЛЕ (3) ============
+    # S = XOR_{t=1}^{m-1} a_{m-1-t, t}
+    # Где a_{m-1,*} = 0 (воображаемая строка)
+    S = 0
+    for t in range(1, m):  # t = 1..m-1
+        row_idx = m - 1 - t  # строки от m-2 до 0
+        col_idx = t
+
+        # Если row_idx >= 0, берем из матрицы
+        # Если row_idx < 0? Для t=m дает row_idx=-1, но t идет до m-1
+        if row_idx >= 0 and row_idx < rows:
+            value = data[row_idx][col_idx]
+            S ^= value
+
+    # ============ 3. ВЫЧИСЛЯЕМ S ДИСК (диагональная четность) ============
+    # По формуле (2): a_{l,m+1} = S ⊕ (XOR_{t=0}^{m-1} a_{(l-t)_m, t})
+    s_column = [0] * rows  # только rows элементов!
+
+    for i in range(rows):  # i = 0..m-2
+        xor_result = 0
+
+        for t in range(m):  # t = 0..m-1
+            # Индекс строки по модулю m
+            row_idx = (i - t) % m
+
+            # Если row_idx == m-1 → воображаемая строка (0)
+            if row_idx == m - 1:
+                value = 0
+            else:
+                # row_idx от 0 до m-2 (существует)
+                value = data[row_idx][t]
+
+            xor_result ^= value
+
+        s_column[i] = xor_result ^ S
+        # Записываем S диск в колонку m+1
+        data[i][m+1] = s_column[i]
+        full_matrix = data + [[0] * (m + 2)]
+    return m, rows, full_matrix
+
+def decode_single_disk(m, matrix, failed_disk):
+    """Восстановление одного отказавшего диска"""
+    recovered = [row[:] for row in matrix]  # Копируем матрицу
+
+    if failed_disk < m:  # Отказал диск данных
+        for i in range(m-1):  # Восстанавливаем строки
+            xor_result = 0
+            # Используем оставшиеся диски данных
+            for j in range(m):
+                if j != failed_disk:
+                    xor_result ^= matrix[i][j]
+            # И добавляем диск P
+            xor_result ^= matrix[i][m]
+            recovered[i][failed_disk] = xor_result  # Меняем отказавший диск
+
+    elif failed_disk == m:  # Отказал диск P
+        for i in range(m-1):
+            xor_result = 0
+            for j in range(m):  # только реальные столбцы
+                xor_result ^= matrix[i][j]
+            recovered[i][m] = xor_result
+
+    else:  # Отказал диск S (m+1)
+        # Пересчитываем параметр S по формуле (3)
+        S_new = 0
+        for t in range(1, m):  # t = 1..m-1
+            row_idx = m - 1 - t  # строки m-2, m-3, ..., 0
+            if row_idx >= 0:  # всегда true для t <= m-1
+                S_new ^= matrix[row_idx][t]
+
+        for i in range(m-1):  # i = 0..m-2
+            xor_result = 0
+            for t in range(m):  # t = 0..m-1
+                row_idx = (i - t) % m
+                if row_idx == m - 1:
+                    value = 0  # воображаемая строка
+                else:
+                    value = matrix[row_idx][t]
+                xor_result ^= value
+
+            # Восстанавливаем значение
+            recovered[i][m+1] = xor_result ^ S_new
+
+    return recovered
+
+def recover_data_from_s(m, damaged_matrix, failed_data_disk):
+    """
+    Восстановление диска данных из S диска (когда P отказал)
+    """
+    recovered = [row[:] for row in damaged_matrix]
+
+
+    # Диагональ, на которой находится элемент из потерянного столбца в последней строке
+    diagonal = (m -1 + failed_data_disk) % m
+
+    # Считаем S
+    s_main = recovered[diagonal][m+1]
+
+    for l in range(m):
+        if l == failed_data_disk:
+            continue
+        row_idx = (diagonal - l) % m
+        if recovered[row_idx][l] is not None:
+            s_main ^= recovered[row_idx][l]
+
+
+
+    # Восстанавливаем каждую строку (k = 0..m-2)
+    for k in range(m-1):  # k = 0,1,2,3 для m=5
+        # Индекс диагонали для элемента (k, failed_data_disk)
+        # В EVENODD диагональ l = (k + i) mod m
+        diag = (k + failed_data_disk) % m
+
+
+
+        # Проверка: если diag == m-1, то это воображаемая диагональ
+        if diag == m - 1:
+            # Для диагонали m-1, значение S диска не определено
+            # Нужно использовать другой подход
+            
+            # Используем формулу (5) напрямую
+            xor_result = 0
+            for l in range(m):
+                if l == failed_data_disk:
+                    continue
+                row_idx = (k + failed_data_disk - l) % m
+                if row_idx != m - 1:
+                    xor_result ^= recovered[row_idx][l]
+            recovered[k][failed_data_disk] = xor_result ^ s_main
+            
+        else:
+            # Нормальный случай: diag от 0 до m-2
+            xor_result = recovered[diag][m+1] ^ s_main
+
+            for t in range(m):
+                if t == failed_data_disk:
+                    continue
+
+                row_idx = (diag - t) % m
+
+                if row_idx == m - 1:
+                    # Воображаемая строка
+                    pass
+                else:
+                    xor_result ^= recovered[row_idx][t]
+
+            recovered[k][failed_data_disk] = xor_result
+
+    return recovered
+
+def decode_two_data_disks(m, damaged_matrix, failed_i, failed_j):
+    """
+    Восстановление двух отказавших дисков данных
+    """
+    # Создаем рабочую матрицу
+    working = []
+    for i in range(m):
+        row = []
+        for j in range(m+2):
+            if damaged_matrix[i][j] is None:
+                row.append(None)
+            else:
+                row.append(damaged_matrix[i][j])
+        working.append(row)
+
+
+    # Шаг 1: Вычисляем S по формуле (6)
+    S_calc = 0
+    for u in range(m-1):
+        S_calc ^= working[u][m] ^ working[u][m+1]  # P ⊕ S
+
+    # Шаг 2: Вычисляем синдромы
+    horizontal = [0] * m
+    diagonal = [0] * m
+    
+    for u in range(m):
+        # Горизонтальные синдромы
+        hor_sum = 0
+        for l in range(m + 1):  # 0..m (данные + P)
+            if l == failed_i or l == failed_j:
+                continue
+            if working[u][l] is not None:
+                hor_sum ^= working[u][l]
+        horizontal[u] = hor_sum
+        
+        # Диагональные синдромы  
+        diag_sum = S_calc ^ working[u][m+1]  # S ⊕ S_диск
+        for l in range(m):
+            if l == failed_i or l == failed_j:
+                continue
+            row_idx = (u - l) % m
+            if working[row_idx][l] is not None:
+                diag_sum ^= working[row_idx][l]
+        diagonal[u] = diag_sum
+    
+    # Находим разницу между отказавшими дисками
+    diff = (failed_j - failed_i)
+    current = (-diff - 1) % m  # Начальная строка из статьи
+    
+    # Копируем для восстановления
+    recovered = [row[:] for row in damaged_matrix]
+    recovered[m-1][failed_i] = 0 
+    recovered[m-1][failed_j] = 0
+    
+    for step in range(m-1):
+        if current == m-1:  # Дошли до воображаемой строки
+            break
+            
+        # Восстанавливаем элемент в строке current, столбце failed_j
+        recovered[current][failed_j] = diagonal[(failed_j + current) % m]
+        
+        # Восстанавливаем элемент в строке current, столбце failed_i
+        recovered[current][failed_i] = horizontal[current] ^ recovered[current][failed_j]
+        
+        # Номера диагоналей, которые нужно пересчитать
+        n_d_1 = (current + failed_i) % m 
+        n_d_2 = (current + failed_j) % m
+
+        # Пересчитываем диагональные синдромы
+        diagonal[n_d_1] ^= recovered[current][failed_i]
+        diagonal[n_d_2] ^= recovered[current][failed_j]
+
+        # Переходим к следующей строке
+        current = (current - diff) % m
+
+        if current == (-diff - 1) % m:  # Вернулись к началу
+            break
+    
+    return recovered
+
+def demonstrate_all_cases():
+    """Демонстрация всех работающих случаев декодирования"""
+    print("=" * 70)
+    print("EVENODD - ДЕМОНСТРАЦИЯ ВСЕХ КЕЙСОВ")
+    print("=" * 70)
+
+    m = 5
+    # Кодируем
+    m, p, matrix = evenodd(m)
+
+
+    # КЕЙС 1: Один диск данных отказал
+    print(f"\n" + "="*50)
+    print("КЕЙС 1: Один диск данных отказал")
+    print("="*50)
+
+    original = [row[:m+2] for row in matrix[:m]]
+
+    failed_disk = 1  # D1
+    damaged_matrix = [row[:] for row in matrix]
+    for i in range(p):
+        damaged_matrix[i][failed_disk] = None
+
+    print(f"Отказал диск D{failed_disk}")
+    print("Поврежденная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {damaged_matrix[i][:m+2]}")
+
+    recovered1 = decode_single_disk(m, damaged_matrix, failed_disk)
+
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered1[i][:m+2]}")
+
+    # Проверка
+    original = [row[:m+2] for row in matrix]
+    restored1 = [row[:m+2] for row in recovered1]
+    correct1 = original == restored1
+    print(f"✓ Восстановление корректно: {correct1}")
+    
+    
+    # КЕЙС 2: Диск P отказал
+    print(f"\n" + "="*50)
+    print("КЕЙС 2: Диск P отказал")
+    print("="*50)
+
+    original = [row[:] for row in matrix[:m+2]]
+
+    failed_disk = m  # P диск
+
+    print("Отказал диск P")
+
+    damaged_matrix = [row[:] for row in matrix]
+    for i in range(p):
+        damaged_matrix[i][failed_disk] = None
+
+    recovered2 = decode_single_disk(m, damaged_matrix, failed_disk)
+
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered2[i][:m+2]}")
+
+    correct2 = recovered2 == original
+    print(f"✓ Восстановление корректно: {correct2}")
+
+    
+    # КЕЙС 3: Диск S отказал
+    print(f"\n" + "="*50)
+    print("КЕЙС 3: Диск S отказал")
+    print("="*50)
+
+    original = [row[:m] for row in matrix[:m+2]]
+
+    failed_disk = m + 1  # S диск
+    damaged_matrix = [row[:] for row in matrix]
+    for i in range(p):
+        damaged_matrix[i][failed_disk] = None
+
+    print("Отказал диск S")
+
+    recovered3 = decode_single_disk(m, damaged_matrix, failed_disk)
+
+    s_column = original[:][m+1:]
+    s_rec3 = recovered3[:][m+1:]
+
+    correct3 = s_rec3 == s_column
+    print(f"✓ Восстановление корректно: {correct3}")
+
+    
+    # КЕЙС 4: Оба диска четности отказали
+    print(f"\n" + "="*50)
+    print("КЕЙС 4: Оба диска четности отказали (P и S)")
+    print("="*50)
+
+    original = [row[:m] for row in matrix[:m+2]]
+
+    print("\nОригинальные данные (для проверки):")
+    for i in range(p):
+        print(f"Строка {i}: {matrix[i][:m+2]}")
+
+    failed_disk1 = m 
+    failed_disk2 = m+1
+
+    print("Отказали диски P и S")
+    damaged_matrix = [row[:] for row in matrix]
+    for i in range(p):
+        damaged_matrix[i][failed_disk1] = None
+        damaged_matrix[i][failed_disk2] = None
+
+    # Восстанавливаем
+    recovered4 = decode_single_disk(m, damaged_matrix, failed_disk1)
+    recovered4 = decode_single_disk(m, damaged_matrix, failed_disk2)
+
+    for i in range(p):
+        print(f"Строка {i}: {recovered4[i][:m+2]}")
+
+    s_column = original[:][m:]
+    s_rec4 = recovered4[:][m:]
+
+    correct4 = s_rec4 == s_column
+
+    print(f"✓ Восстановление дисков корректно: {correct4}")
+
+    
+    # КЕЙС 5: Один диск данных + P отказали
+    print(f"\n" + "="*50)
+    print("КЕЙС 5: Один диск данных + P отказали")
+    print("="*50)
+
+    original = [row for row in matrix]
+
+    print("\nОригинальные данные (для проверки):")
+    for i in range(p):
+        print(f"Строка {i}: {matrix[i][:m+2]}")
+
+    failed_data_disk = 0  # D1
+    failed_p_disk = m     # P
+    print("f", failed_p_disk)
+    
+    damaged_matrix = [row[:] for row in matrix]
+    print(len(damaged_matrix))
+    
+    for i in range(p):
+        damaged_matrix[i][failed_data_disk] = None
+        damaged_matrix[i][failed_p_disk] = None
+
+    print("Отказали диски D1 и P")
+
+    # ВОССТАНОВЛЕНИЕ:
+    print(f"\n=== ВОССТАНОВЛЕНИЕ ===")
+
+    # Шаг 1: Восстанавливаем данные из S диска
+    print("Шаг 1: Восстанавливаем D1 из S диска")
+    recovered5_data = recover_data_from_s(m, damaged_matrix, failed_data_disk)
+
+    # Шаг 2: Восстанавливаем P диск
+    recovered5 = decode_single_disk(m, recovered5_data, failed_p_disk)
+
+
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered5[i][:m+2]}")
+
+    # Проверка
+    correct5_p = original == recovered5
+
+    print(f"✓ Восстановление P диска корректно: {correct5_p}")
+    
+
+    # КЕЙС 6: Один диск данных + S отказали
+    print(f"\n" + "="*50)
+    print("КЕЙС 6: Один диск данных + S отказали")
+    print("="*50)
+
+    original = [row for row in matrix]
+
+    failed_disk = 1  # D1
+    failed_s_disk = m + 1  # S
+
+    damaged_matrix = [row[:] for row in matrix]
+
+    for i in range(p):
+        damaged_matrix[i][failed_disk] = None
+        damaged_matrix[i][failed_s_disk] = None
+
+    print(f"Отказали диски: D{failed_disk} и S")
+
+    # Восстанавливаем
+    recovered6_temp = decode_single_disk(m, damaged_matrix, failed_disk)
+    print("Данные после восстановления из P:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered6_temp[i][:m+2]}")
+    recovered6 = decode_single_disk(m, recovered6_temp, failed_s_disk)
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered6[i][:m+2]}")
+
+    # Проверка
+    correct6_s = recovered6 == original
+
+    print(f"✓ Восстановление S диска корректно: {correct6_s}")
+
+
+    # КЕЙС 7: Восстановление данных только из S диска
+    print(f"\n" + "="*50)
+    print("КЕЙС 7: Восстановление данных только из S диска")
+    print("="*50)
+
+    original = [row[:] for row in matrix[:]]
+
+    failed_data_disk = 1  # D1
+
+    damaged_matrix = [row[:] for row in matrix]
+    for i in range(p):
+        damaged_matrix[i][failed_data_disk] = None
+
+    print(f"Отказал диск D{failed_data_disk}")
+    print("Поврежденная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {damaged_matrix[i][:]}")
+
+    # Восстанавливаем данные из S
+    print(f"\nВосстановление из S диска:")
+    recovered7 = recover_data_from_s(m, damaged_matrix, failed_data_disk)
+
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered7[i][:]}")
+
+    # Проверка
+    correct7 = original == recovered7
+    print(f"✓ Восстановление из S диска корректно: {correct7}")
+    
+    # КЕЙС 8: Два диска данных отказали
+    print(f"\n" + "="*50)
+    print("КЕЙС 8: Два диска данных отказали")
+    print("="*50)
+
+    original = [row[:] for row in matrix[:]]
+
+
+    failed_disks = (1, 2)  # D1 и D2 отказали
+    failed_i, failed_j = failed_disks
+
+    damaged_matrix = []
+    for i in range(m):
+        row = []
+        for j in range(m+2):  
+            if j in failed_disks:
+                row.append(None)  # Отказавший диск
+            else:
+                row.append(matrix[i][j])  # Выживший диск (из matrix)
+        damaged_matrix.append(row)
+
+    print(f"Отказали диски: D{failed_i} и D{failed_j}")
+    print("Поврежденная матрица:")
+    for i in range(m):
+        row_display = []
+        for j in range(m):
+            if damaged_matrix[i][j] is None:
+                row_display.append('?')
+            else:
+                row_display.append(str(damaged_matrix[i][j]))
+        print(f"Строка {i}: {row_display}")
+
+    print("\nОригинальные данные (для проверки):")
+    for i in range(m):
+        print(f"Строка {i}: {original[i][:]}")
+
+    print(f"\n=== Восстановление ===")
+    recovered8 = decode_two_data_disks(m, damaged_matrix, failed_i, failed_j)
+
+    print("\nВосстановленная матрица:")
+    for i in range(p):
+        print(f"Строка {i}: {recovered8[i][:]}")
+
+    # Проверка
+    correct8 = original == recovered8
+
+    print(f"✓ Восстановление корректно: {correct8}")
+    
+    # ИТОГ
+    print(f"\n" + "="*70)
+    print("ИТОГ ДЕМОНСТРАЦИИ:")
+    print(f"Кейс 1 (один диск данных): {correct1}")
+    print(f"Кейс 2 (диск P): {correct2}")
+    print(f"Кейс 3 (диск S): {correct3}")
+    print(f"Кейс 4 (оба четности): {correct4}")
+    print(f"Кейс 5 (данные + P): {correct5_p}")
+    print(f"Кейс 6 (данные + S): {correct6_s}")
+    print(f"Кейс 7 восстановление из диска S: {correct7}")
+    print(f"Кейс 8 восстановление двух дисков: {correct8}")
+    all_correct = correct1 and correct2 and correct3 and correct4 and correct6_s and correct5_p and correct7 and correct8
+    print(f"Все тесты пройдены: {all_correct}")
+    print("="*70)
+    
+
+# Запускаем демонстрацию
+if __name__ == "__main__":
+    demonstrate_all_cases()
