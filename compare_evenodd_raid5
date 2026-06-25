@@ -1,0 +1,233 @@
+import random
+import matplotlib.pyplot as plt
+import numpy as np
+
+# ------------------------------------------------------------
+# 1. Функция симуляции отказов дисков
+# ------------------------------------------------------------
+def simulate_evenodd_failures(total_disks, p_fail, num_trials=10000):
+    """
+    Симуляция EVENODD системы с двумя избыточными дисками.
+    total_disks - общее число дисков (включая 2 избыточных)
+    p_fail - вероятность отказа одного диска
+    num_trials - число экспериментов
+    Возвращает долю успешных исходов (данные восстановлены)
+    """
+    success_count = 0
+
+    for _ in range(num_trials):
+        # Считаем, сколько дисков отказало
+        failed_disks = 0
+        for _ in range(total_disks):
+            if random.random() < p_fail:
+                failed_disks += 1
+
+        # EVENODD может восстановить данные при отказе <= 2 дисков
+        if failed_disks <= 2:
+            success_count += 1
+
+    return success_count / num_trials
+
+
+# ------------------------------------------------------------
+# 2. Сравнение разных количеств дисков
+# ------------------------------------------------------------
+def compare_disk_counts():
+    """
+    Сравнение вероятности успеха для RAID-6 с разным числом дисков
+    (при одинаковой вероятности отказа одного диска)
+    """
+    p_fail_values = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1]
+    disk_configs = [5, 9, 13, 19]  # общее число дисков (включая 2 избыточных)
+
+    plt.figure(figsize=(12, 8))
+
+    for disks in disk_configs:
+        success_rates = []
+        for p in p_fail_values:
+            rate = simulate_raid6_failures(disks, p, num_trials=5000)
+            success_rates.append(rate)
+            print(f"Диск={disks}, p отказа={p:.2f}: Успешное восстановление={rate:.4f}")
+
+        plt.plot(p_fail_values, success_rates, 'o-', linewidth=2, label=f'Количество дисков = {disks}')
+
+    plt.xlabel('Вероятность отказа одного диска (p)', fontsize=12)
+    plt.ylabel('Вероятность успешного восстановления (≤2 диска отказали)', fontsize=12)
+    plt.title('EVENODD: Зависимость успешного восстановления от вероятности отказа диска', fontsize=14)
+    plt.legend()
+    plt.grid(True)
+    plt.ylim(0, 1.05)
+    plt.show()
+
+
+# ------------------------------------------------------------
+# 3. Влияние порога восстановления
+# ------------------------------------------------------------
+def compare_recovery_thresholds():
+    """
+    Сравнение разных порогов восстановления:
+    - 1 диск (RAID-5)
+    - 2 диска (RAID-6 / EVENODD)
+    - 3 диска (гипотетически)
+    """
+    total_disks = 11
+    p_fail_values = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1]
+    thresholds = [1, 2, 3]  # сколько отказов можно пережить
+
+    plt.figure(figsize=(12, 8))
+
+    for threshold in thresholds:
+        success_rates = []
+        for p in p_fail_values:
+            success_count = 0
+            trials = 5000
+            for _ in range(trials):
+                failed_disks = sum(1 for _ in range(total_disks) if random.random() < p)
+                if failed_disks <= threshold:
+                    success_count += 1
+            success_rates.append(success_count / trials)
+
+        plt.plot(p_fail_values, success_rates, 'o-', linewidth=2,
+                 label=f'Может восстановить ≤{threshold} потерь дисков')
+
+    plt.xlabel('Вероятность отказа одного диска (p)', fontsize=12)
+    plt.ylabel('Вероятность успешного восстановления', fontsize=12)
+    plt.title(f'Зависимость успешного восстановления от вероятности отказа (Количество дисков = {total_disks})', fontsize=14)
+    plt.legend()
+    plt.grid(True)
+    plt.ylim(0, 1.05)
+    plt.show()
+
+
+# ------------------------------------------------------------
+# 4. График: вероятность отказа 3+ дисков (потеря данных)
+# ------------------------------------------------------------
+def plot_data_loss_probability():
+    """
+    Строит график вероятности ПОТЕРИ данных (отказ 3+ дисков)
+    """
+    total_disks = 11
+    p_fail_values = np.linspace(0.01, 0.15, 15)
+
+    data_loss_prob = []
+
+    for p in p_fail_values:
+        trials = 10000
+        loss_count = 0
+        for _ in range(trials):
+            failed_disks = sum(1 for _ in range(total_disks) if random.random() < p)
+            if failed_disks >= 3:  # потеря данных
+                loss_count += 1
+        data_loss_prob.append(loss_count / trials)
+
+    plt.figure(figsize=(10, 6))
+    plt.plot(p_fail_values, data_loss_prob, 'r-', linewidth=2)
+    plt.fill_between(p_fail_values, data_loss_prob, alpha=0.3, color='red')
+    plt.xlabel('Вероятность отказа одного диска (p)', fontsize=12)
+    plt.ylabel('Вероятность потери (≥3 диска отказали)', fontsize=12)
+    plt.title(f'EVENODD Потеря данных (Количество дисков = {total_disks})', fontsize=14)
+    plt.grid(True)
+    plt.show()
+
+
+# ------------------------------------------------------------
+# 5. Тепловая карта (матрица вероятностей)
+# ------------------------------------------------------------
+def plot_heatmap():
+    """
+    Тепловая карта: вероятность успеха в зависимости от
+    числа дисков и вероятности отказа
+    """
+    disk_range = [5, 9, 13, 19, 23, 29] 
+    p_range = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1]
+
+    success_matrix = []
+
+    for disks in disk_range:
+        row = []
+        for p in p_range:
+            rate = simulate_raid6_failures(disks, p, num_trials=3000)
+            row.append(rate)
+        success_matrix.append(row)
+
+    fig, ax = plt.subplots(figsize=(12, 8))
+    im = ax.imshow(success_matrix, cmap='RdYlGn', aspect='auto', vmin=0, vmax=1)
+
+    # Настройка осей
+    ax.set_xticks(range(len(p_range)))
+    ax.set_yticks(range(len(disk_range)))
+    ax.set_xticklabels([f'{p:.2f}' for p in p_range])
+    ax.set_yticklabels(disk_range)
+
+    plt.colorbar(im, label='Вероятность успешного восстановления')
+    ax.set_xlabel('Вероятность отказа одного диска (p)', fontsize=12)
+    ax.set_ylabel('Коичество дисков', fontsize=12)
+    ax.set_title('EVENODD: Тепловая карта восстановлений', fontsize=14)
+
+    # Добавляем числа в ячейки
+    for i in range(len(disk_range)):
+        for j in range(len(p_range)):
+            text = ax.text(j, i, f'{success_matrix[i][j]:.2f}',
+                          ha="center", va="center", color="black", fontsize=9)
+
+    plt.tight_layout()
+    plt.show()
+
+
+# ------------------------------------------------------------
+# 6. Гистограмма распределения отказов
+# ------------------------------------------------------------
+def plot_failure_histogram():
+    """
+    Гистограмма: как часто отказывает k дисков
+    """
+    total_disks = 13
+    p_fail = 0.05
+    num_experiments = 10000
+
+    failures = []
+    for _ in range(num_experiments):
+        failed = sum(1 for _ in range(total_disks) if random.random() < p_fail)
+        failures.append(failed)
+
+    plt.figure(figsize=(12, 6))
+    bins = range(0, total_disks + 2)
+    plt.hist(failures, bins=bins, alpha=0.7, color='steelblue', edgecolor='black')
+
+    # Отметим зону потери данных (≥3 отказов)
+    plt.axvspan(2.5, total_disks, alpha=0.2, color='red', label='Зона потерь (≥3 отказов)')
+    plt.axvspan(-0.5, 2.5, alpha=0.2, color='green', label='Зона восстановлений (≤2 отказов)')
+
+    plt.xlabel('Количество отказавших дисков', fontsize=12)
+    plt.ylabel('Частота', fontsize=12)
+    plt.title(f'Распределение отказов дисков (Количество дисков = {total_disks}, p отказа = {p_fail})', fontsize=14)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.show()
+
+
+# ------------------------------------------------------------
+# 7. MAIN
+# ------------------------------------------------------------
+if __name__ == "__main__":
+    print("=" * 70)
+    print("Имитационная модель надёжности RAID-6 / EVENODD")
+    print("Система может восстановить данные при отказе ≤ 2 дисков")
+    print("=" * 70)
+
+    print("\n[1] Сравнение разных конфигураций дисков...")
+    compare_disk_counts()
+
+    print("\n[2] Сравнение порогов восстановления (RAID-5 vs EVENODD)...")
+    compare_recovery_thresholds()
+
+    print("\n[3] Вероятность потери данных...")
+    plot_data_loss_probability()
+
+    print("\n[4] Тепловая карта успеха...")
+    plot_heatmap()
+
+    print("\n[5] Гистограмма распределения отказов...")
+    plot_failure_histogram()
+
+    print("\nВсе графики построены!")

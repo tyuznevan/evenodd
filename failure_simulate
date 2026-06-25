@@ -1,0 +1,237 @@
+import random
+import matplotlib.pyplot as plt
+import numpy as np
+from evenodd import evenodd, decode_single_disk, decode_two_data_disks, recover_data_from_s
+
+def simulate_evenodd_reliability(m_user, p_fail, num_trials=1000):
+    """
+    Реальная симуляция Evenodd с кодированием и декодированием
+    """
+    success_count = 0
+    total_trials = num_trials
+    recovery_stats = {
+        '0_disks': 0,
+        '1_disk': 0,
+        '2_disks': 0,
+        'failed': 0
+    }
+    
+    for trial in range(num_trials):
+        # 1. Кодируем данные
+        m, rows, full_matrix = evenodd(m_user)
+        
+        # Сохраняем оригинал
+        original = [row[:] for row in full_matrix]
+        
+        # 2. Симулируем отказы дисков
+        failed_disks = []
+        for disk_id in range(m + 2):
+            if random.random() < p_fail:
+                failed_disks.append(disk_id)
+        
+        num_failed = len(failed_disks)
+        
+        if num_failed == 0:
+            success_count += 1
+            recovery_stats['0_disks'] += 1
+            continue
+
+        elif num_failed >= 3:
+            recovery_stats['failed'] += 1
+            continue
+        
+        # 3. Создаем поврежденную матрицу
+        damaged_matrix = [row[:] for row in full_matrix]
+        for i in range(rows):
+            for disk in failed_disks:
+                if disk < m + 2:
+                    damaged_matrix[i][disk] = None
+        
+        # 4. Пытаемся восстановить
+        try:
+            if num_failed == 1:
+                # decode_single_disk(m, matrix, failed_disk)
+                recovered = decode_single_disk(m, damaged_matrix, failed_disks[0])
+                recovery_stats['1_disk'] += 1
+                
+            elif num_failed == 2:
+                f1, f2 = failed_disks[0], failed_disks[1]
+                
+                # Оба диска данных
+                if f1 < m and f2 < m:
+                    recovered = decode_two_data_disks(m, damaged_matrix, f1, f2)
+                    recovery_stats['2_disks'] += 1
+                
+                # Оба диска четности (P и S)
+                elif f1 == m and f2 == m+1:
+                    recovered = decode_single_disk(m, damaged_matrix, m)
+                    recovered = decode_single_disk(m, recovered, m+1)
+                    recovery_stats['2_disks'] += 1
+                
+                # Диск данных + P
+                elif (f1 < m and f2 == m) or (f2 < m and f1 == m):
+                    data_disk = f1 if f1 < m else f2
+                    recovered = recover_data_from_s(m, damaged_matrix, data_disk)
+                    recovered = decode_single_disk(m, recovered, m)
+                    recovery_stats['2_disks'] += 1
+                
+                # Диск данных + S
+                elif (f1 < m and f2 == m+1) or (f2 < m and f1 == m+1):
+                    data_disk = f1 if f1 < m else f2
+                    recovered = decode_single_disk(m, damaged_matrix, data_disk)
+                    recovered = decode_single_disk(m, recovered, m+1)
+                    recovery_stats['2_disks'] += 1
+                
+                else:
+                    recovery_stats['failed'] += 1
+                    continue
+            
+            # Проверяем восстановление
+            if recovered == original:
+                success_count += 1
+            else:
+                recovery_stats['failed'] += 1
+                print("неверно!")
+                
+        except Exception as e:
+            print(f"Ошибка в trial {trial}: {e}")
+            recovery_stats['failed'] += 1
+    
+    return {
+        'success_rate': success_count / total_trials,
+        'fail_rate': recovery_stats['failed'] / total_trials,
+        'recovery_stats': recovery_stats,
+        'total_trials': total_trials
+    }
+
+
+def compare_evenodd_vs_raid5(m_user, p_fail_values, num_trials=1000):
+    """Сравнение Evenodd с RAID-5"""
+    raid5_success = []
+    evenodd_success = []
+    
+    for p_fail in p_fail_values:
+        # RAID-5 (может восстановить только 1 отказ)
+        raid5_ok = 0
+        for _ in range(num_trials):
+            failed = sum(1 for _ in range(m_user + 1) if random.random() < p_fail)
+            if failed <= 1:
+                raid5_ok += 1
+        raid5_success.append(raid5_ok / num_trials)
+        
+        # EVENODD
+        result = simulate_evenodd_reliability(m_user, p_fail, num_trials)
+        evenodd_success.append(result['success_rate'])
+        
+        print(f"p={p_fail:.3f}: RAID-5={raid5_success[-1]:.3f}, EVENODD={evenodd_success[-1]:.3f}")
+    
+    return raid5_success, evenodd_success
+
+
+def plot_reliability_comparison(m_user=5):
+    """График сравнения надежности"""
+    p_fail_values = np.linspace(0.01, 0.1, 10)
+    
+    raid5, evenodd = compare_evenodd_vs_raid5(m_user, p_fail_values, num_trials=1000)
+    
+    plt.figure(figsize=(12, 6))
+    plt.plot(p_fail_values, raid5, 'b-o', linewidth=2, label='RAID-5 (1 диск четности)', markersize=8)
+    plt.plot(p_fail_values, evenodd, 'r-s', linewidth=2, label='EVENODD (2 диска четности)', markersize=8)
+    plt.fill_between(p_fail_values, raid5, evenodd, alpha=0.3, color='green')
+    plt.xlabel('Вероятность отказа одного диска', fontsize=12)
+    plt.ylabel('Вероятность успешного восстановления', fontsize=12)
+    plt.title(f'Сравнение надежности RAID-5 vs EVENODD (m={m_user} дисков данных)', fontsize=14)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.ylim(0, 1.05)
+    plt.show()
+
+
+def plot_failure_type_distribution(m_user=5, p_fail=0.05, num_trials=1000):
+    """Распределение типов отказов"""
+    result = simulate_evenodd_reliability(m_user, p_fail, num_trials)
+    stats = result['recovery_stats']
+    
+    labels = ['0 отказов', '1 диск\n(восстановлен)', '2 диска\n(восстановлены)', '3+ диска\n(потеря данных)']
+    values = [stats['0_disks'], stats['1_disk'], stats['2_disks'], stats['failed']]
+    colors = ['blue', 'green', 'yellowgreen', 'red']
+    
+    plt.figure(figsize=(10, 8))
+    plt.pie(values, labels=labels, colors=colors, autopct='%1.1f%%', startangle=90)
+    plt.title(f'Распределение результатов восстановления EVENODD\n(m={m_user} дисков данных, p={p_fail})', fontsize=14)
+    plt.axis('equal')
+    plt.show()
+
+
+def plot_success_rate_vs_disks():
+    """График зависимости успеха от числа дисков"""
+    disk_counts = [3, 4, 5, 6, 7, 8, 9, 10]
+    p_fail = 0.1
+    success_rates = []
+    
+    for disks in disk_counts:
+        result = simulate_evenodd_reliability(disks, p_fail, num_trials=1000)
+        success_rates.append(result['success_rate'])
+        print(f"Дисков данных: {disks}, успех: {result['success_rate']:.3f}")
+    
+    plt.figure(figsize=(10, 6))
+    plt.plot(disk_counts, success_rates, 'g-o', linewidth=2, markersize=8)
+    plt.xlabel('Количество дисков данных (m)', fontsize=12)
+    plt.ylabel('Вероятность успешного восстановления', fontsize=12)
+    plt.title(f'Зависимость надежности EVENODD от числа дисков (p_fail={p_fail})', fontsize=14)
+    plt.grid(True, alpha=0.3)
+    plt.ylim(0, 1.05)
+    plt.show()
+
+
+def run_comprehensive_analysis():
+    """Полный анализ надежности EVENODD"""
+    print("=" * 70)
+    print("РЕАЛЬНЫЙ АНАЛИЗ НАДЕЖНОСТИ EVENODD")
+    print("=" * 70)
+    
+    m_user = 19
+    p_fail = 0.1
+    num_trials = 1000
+    
+    print(f"\nПараметры симуляции:")
+    print(f"  - Количество дисков данных: {m_user}")
+    print(f"  - Общее количество дисков: {m_user + 2}")
+    print(f"  - Вероятность отказа одного диска: {p_fail}")
+    print(f"  - Количество экспериментов: {num_trials}")
+    print("\nЗапуск симуляции...")
+    
+    result = simulate_evenodd_reliability(m_user, p_fail, num_trials)
+    
+    print(f"\nРЕЗУЛЬТАТЫ:")
+    print(f"  - Успешное восстановление: {result['success_rate']*100:.2f}%")
+    print(f"  - Потеря данных: {result['fail_rate']*100:.2f}%")
+    print(f"\nДетализация:")
+    print(f"  - 0 отказов: {result['recovery_stats']['0_disks']}")
+    print(f"  - 1 отказавший диск: {result['recovery_stats']['1_disk']}")
+    print(f"  - 2 отказавших диска: {result['recovery_stats']['2_disks']}")
+    print(f"  - Неудачных (3+ отказов): {result['recovery_stats']['failed']}")
+    
+    # Графики
+    print("\nПостроение графиков...")
+    plot_reliability_comparison(m_user)
+    plot_failure_type_distribution(m_user, p_fail, num_trials)
+    plot_success_rate_vs_disks()
+    
+    # Таблица для разных вероятностей
+    print("\n" + "=" * 70)
+    print("ЗАВИСИМОСТЬ НАДЕЖНОСТИ ОТ ВЕРОЯТНОСТИ ОТКАЗА")
+    print("=" * 70)
+    print(f"{'p_fail':<10} {'Успех (%)':<15} {'Потеря (%)':<15} {'0 дисков':<10} {'1 диск':<10} {'2 диска':<10}")
+    print("-" * 75)
+    
+    for p in [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1]:
+        res = simulate_evenodd_reliability(m_user, p, num_trials=1000)
+        print(f"{p:<10.2f} {res['success_rate']*100:<15.2f} {res['fail_rate']*100:<15.2f} "
+              f"{res['recovery_stats']['0_disks']:<10} {res['recovery_stats']['1_disk']:<10} {res['recovery_stats']['2_disks']:<10}")
+    
+    print("=" * 70)
+
+
+if __name__ == "__main__":
+    run_comprehensive_analysis()
